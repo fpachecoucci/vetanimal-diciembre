@@ -1,0 +1,40 @@
+# Base de datos LOCAL de VetAnimal (versión con las mejoras de diciembre 2026) y Adminer
+# para ver las tablas. Con Docker Desktop abierto:
+#
+#   npm run db:local        levanta PostgreSQL en localhost:5432 (base vetanimal_v2)
+#   npm run db:admin        abre Adminer en http://localhost:8080
+#   npm run db:admin:stop   apaga todo (los datos quedan guardados en el volumen)
+#
+# Esta base es NUEVA y separada de la de Supabase: lo que hagas acá no toca la original.
+# En Adminer: Sistema "PostgreSQL", servidor "postgres", usuario "vetanimal",
+# contraseña "vetanimal", base de datos "vetanimal_v2".
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: vetanimal-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vetanimal_v2
+      POSTGRES_USER: vetanimal
+      POSTGRES_PASSWORD: vetanimal
+    ports:
+      # Solo accesible desde esta computadora
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - vetanimal_v2_datos:/var/lib/postgresql/data
+
+  adminer:
+    image: adminer:4
+    container_name: vetanimal-adminer
+    restart: unless-stopped
+    depends_on:
+      - postgres
+    environment:
+      ADMINER_DEFAULT_SERVER: ${ADMINER_SERVER:-postgres}
+      ADMINER_DESIGN: pepa-linha
+    ports:
+      - "127.0.0.1:8080:8080"
+
+volumes:
+  vetanimal_v2_datos:

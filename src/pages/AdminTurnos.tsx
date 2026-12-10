@@ -1,0 +1,410 @@
+import React, { useState, useEffect } from "react";
+import { useAuth } from "../context/AuthContext";
+import { Turno, TurnoEstado, OrdenDerivacion, Pet, Sede } from "../types";
+import { AdminSidebar } from "../components/AdminSidebar";
+import { api } from "../api";
+import { GenerarDerivacionModal } from "../components/GenerarDerivacionModal";
+import { OrdenMedicaModal } from "../components/OrdenMedicaModal";
+import { Stethoscope, Sparkles, CheckCircle2, FileCheck, MapPin } from "lucide-react";
+import { formatFecha } from "../format";
+
+interface AdminTurnosProps {
+  navigate: (path: string) => void;
+}
+
+export const AdminTurnos: React.FC<AdminTurnosProps> = ({ navigate }) => {
+  const { user } = useAuth();
+  const [turnos, setTurnos] = useState<Turno[]>([]);
+  const [pets, setPets] = useState<Pet[]>([]);
+  const [error, setError] = useState("");
+  const [filterEstado, setFilterEstado] = useState<string>("todos");
+  const [filterFecha, setFilterFecha] = useState<string>("");
+  const [filterEspecializado, setFilterEspecializado] = useState<boolean>(false);
+  const [filterSede, setFilterSede] = useState<string>("todas");
+  const [sedes, setSedes] = useState<Sede[]>([]);
+  // Turno recién reservado desde el flujo público (?turno=ID): se resalta en la agenda
+  const [turnoResaltado] = useState<number | null>(() => {
+    const id = Number(new URLSearchParams(window.location.search).get("turno"));
+    return id > 0 ? id : null;
+  });
+
+  // Estados para modales de derivación
+  const [modalDerivarOpen, setModalDerivarOpen] = useState(false);
+  const [selectedTurnoParaDerivar, setSelectedTurnoParaDerivar] = useState<Turno | null>(null);
+  const [viewingOrden, setViewingOrden] = useState<OrdenDerivacion | null>(null);
+  const [successToast, setSuccessToast] = useState<string>("");
+
+  useEffect(() => {
+    fetchTurnos();
+    // La lista de pacientes la usa el formulario de derivación
+    api<Pet[]>("/api/pets?all=true").then(setPets).catch(() => {});
+    api<Sede[]>("/api/sedes").then(setSedes).catch(() => {});
+  }, [user]);
+
+  // Lleva la vista hasta el turno recién reservado
+  useEffect(() => {
+    if (!turnoResaltado || turnos.length === 0) return;
+    document.getElementById(`turno-${turnoResaltado}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [turnoResaltado, turnos.length]);
+
+  const fetchTurnos = () => {
+    api<Turno[]>("/api/turnos?all=true")
+      .then(setTurnos)
+      .catch((e) => setError(e.message));
+  };
+
+  const updateEstado = async (id: number, estado: TurnoEstado) => {
+    setError("");
+    try {
+      const actualizado = await api<Turno>(`/api/turnos/${id}/estado`, { method: "PATCH", body: { estado } });
+      setTurnos((prev) => prev.map((t) => (t.id === id ? actualizado : t)));
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+
+  const handleOpenDerivar = (turno: Turno) => {
+    setSelectedTurnoParaDerivar(turno);
+    setModalDerivarOpen(true);
+  };
+
+  const handleDerivacionCreada = (nuevaOrden: OrdenDerivacion) => {
+    setModalDerivarOpen(false);
+    setSelectedTurnoParaDerivar(null);
+    setSuccessToast(`Orden de derivación ${nuevaOrden.codigo} generada con éxito.`);
+    setTimeout(() => setSuccessToast(""), 5000);
+    // Refresh turnos to show derivado badge
+    fetchTurnos();
+    // Prompt to view the generated order
+    setViewingOrden(nuevaOrden);
+  };
+
+  const handleVerOrden = async (derivacionId: number) => {
+    try {
+      setViewingOrden(await api<OrdenDerivacion>(`/api/derivaciones/${derivacionId}`));
+    } catch (e: any) {
+      setError(e.message || "No se pudo cargar la orden médica.");
+    }
+  };
+
+  const filteredTurnos = turnos.filter((t) => {
+    const matchEstado =
+      filterEstado === "todos" || t.estado === filterEstado;
+    const matchFecha = !filterFecha || t.fecha === filterFecha;
+    const matchEsp = !filterEspecializado || Boolean(t.es_especializado);
+    const matchSede = filterSede === "todas" || String(t.sede_id) === filterSede;
+    return matchEstado && matchFecha && matchEsp && matchSede;
+  });
+
+  return (
+    <div className="admin-shell">
+      <AdminSidebar active="turnos" navigate={navigate} />
+
+      <div className="admin-main">
+        <div className="admin-topbar">
+          <div>
+            <h1 className="text-2xl font-bold">Turnos</h1>
+            <p className="text-sm text-gray-600">
+              Agenda completa de la clínica: marcá atendidos, cancelá o derivá a otro centro.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button
+              onClick={() => navigate("/booking?tipo=especializado")}
+              className="btn btn-outline btn-sm flex items-center gap-1.5"
+            >
+              <Sparkles size={14} className="text-amber-500" />
+              <span>+ Turno Especializado</span>
+            </button>
+            <button
+              onClick={() => navigate("/booking")}
+              className="btn btn-primary btn-sm"
+            >
+              + Agendar Turno
+            </button>
+          </div>
+        </div>
+
+        {error && <div className="alert alert-error mb-4">{error}</div>}
+
+        {successToast && (
+          <div className="mb-4 p-3 bg-emerald-50 border border-emerald-300 text-emerald-800 rounded-xl text-xs font-semibold flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 size={16} className="text-emerald-600" />
+              <span>{successToast}</span>
+            </div>
+            <button
+              onClick={() => setSuccessToast("")}
+              className="text-emerald-700 hover:text-emerald-900 font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+
+        <div className="panel-card">
+          <div className="flex flex-wrap gap-4 items-center justify-between mb-6">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-bold uppercase text-gray-500">
+                  Estado:
+                </label>
+                <select
+                  value={filterEstado}
+                  onChange={(e) => setFilterEstado(e.target.value)}
+                  className="border border-slate-200 rounded-lg px-3 py-2 bg-white text-sm"
+                >
+                  <option value="todos">Todos los estados</option>
+                  <option value="confirmado">Confirmados</option>
+                  <option value="pendiente">Pendientes</option>
+                  <option value="completado">Completados (Atendidos)</option>
+                  <option value="cancelado">Cancelados</option>
+                </select>
+              </div>
+
+              {sedes.length > 1 && (
+                <div className="flex items-center gap-2">
+                  <label className="text-xs font-bold uppercase text-gray-500">Sede:</label>
+                  <select
+                    value={filterSede}
+                    onChange={(e) => setFilterSede(e.target.value)}
+                    className="border border-slate-200 rounded-lg px-3 py-2 bg-white text-sm"
+                  >
+                    <option value="todas">Todas las sedes</option>
+                    {sedes.map((s) => (
+                      <option key={s.id} value={s.id}>{s.nombre.replace("VetAnimal — ", "")}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-bold uppercase text-gray-500">
+                  Fecha:
+                </label>
+                <input
+                  type="date"
+                  value={filterFecha}
+                  onChange={(e) => setFilterFecha(e.target.value)}
+                  className="border border-slate-200 rounded-lg px-3 py-2 bg-white text-sm"
+                />
+                {filterFecha && (
+                  <button
+                    type="button"
+                    onClick={() => setFilterFecha("")}
+                    className="text-xs text-red-600 font-semibold cursor-pointer"
+                  >
+                    Limpiar
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Toggle solo especializados */}
+            <div>
+              <button
+                type="button"
+                onClick={() => setFilterEspecializado(!filterEspecializado)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
+                  filterEspecializado
+                    ? "bg-brand-600 text-white shadow-sm"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                <Sparkles size={13} className={filterEspecializado ? "text-amber-300" : "text-amber-500"} />
+                <span>Solo Especializados / Derivables ({turnos.filter(t => t.es_especializado).length})</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="data-table [&_th]:px-3 [&_td]:px-3">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Fecha y Hora</th>
+                  <th>Mascota</th>
+                  <th>Dueño</th>
+                  <th>Servicio</th>
+                  <th>Sede</th>
+                  <th>Estado</th>
+                  <th>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredTurnos.length === 0 ? (
+                  <tr>
+                    <td colSpan={8} className="text-center py-8 text-gray-500">
+                      No se encontraron turnos con los filtros seleccionados.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredTurnos.map((t) => (
+                    <tr
+                      key={t.id}
+                      id={`turno-${t.id}`}
+                      className={`${t.estado === "cancelado" ? "opacity-60 bg-gray-50" : ""} ${
+                        t.id === turnoResaltado ? "fila-resaltada" : ""
+                      }`}
+                    >
+                      <td>#{t.id}</td>
+                      <td className="whitespace-nowrap">
+                        <strong>{formatFecha(t.fecha)}</strong>
+                        <br />
+                        <small className="text-gray-500">{t.hora} hs</small>
+                      </td>
+                      <td>
+                        <strong className="text-gray-900">{t.mascota_nombre}</strong>
+                        {t.sintomas_observados && (
+                          <div className="text-[11px] text-slate-500 truncate max-w-[130px] mt-0.5" title={t.sintomas_observados}>
+                            {t.sintomas_observados}
+                          </div>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap">
+                        {t.dueno}
+                        {t.notas && (
+                          <div className="text-[11px] text-slate-500 truncate max-w-[160px]" title={t.notas}>
+                            Nota: {t.notas}
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div className="font-semibold text-slate-900">{t.servicio_nombre}</div>
+                        <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                          {t.es_especializado && (
+                            <span className="text-[10px] font-bold bg-brand-100 text-brand-900 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                              <Sparkles size={10} className="text-brand-600" />
+                              Especializado
+                            </span>
+                          )}
+                          {t.derivado && (
+                            <button
+                              type="button"
+                              onClick={() => t.derivacion_id && handleVerOrden(t.derivacion_id)}
+                              className="text-[10px] font-bold bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 px-2 py-0.5 rounded-full inline-flex items-center gap-1 cursor-pointer transition-colors"
+                              title="Hacé clic para ver la orden de derivación oficial"
+                            >
+                              <FileCheck size={10} className="text-amber-700" />
+                              Derivado (Ver Orden)
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        {t.sede_nombre ? (
+                          <span className="inline-flex items-center gap-1 text-xs text-slate-700" title={`${t.sede_direccion}, ${t.sede_localidad}`}>
+                            <MapPin size={12} className="text-brand-600" />
+                            {t.sede_nombre.replace("VetAnimal — ", "")}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td>
+                        <span className={`badge badge-${t.estado}`}>
+                          {t.estado === "completado"
+                            ? "ATENDIDO"
+                            : t.estado.toUpperCase()}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-1.5 flex-nowrap">
+                          {/* BOTÓN CLAVE: DERIVAR A CENTRO ALIADO */}
+                          {t.estado !== "cancelado" && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenDerivar(t)}
+                              className={`btn btn-sm text-xs py-1 px-2.5 font-medium flex items-center gap-1.5 border-0 transition-all ${
+                                t.derivado
+                                  ? "bg-slate-100 hover:bg-slate-200 text-slate-700"
+                                  : "bg-brand-600 hover:bg-brand-700 text-white shadow-sm"
+                              }`}
+                              title="Emitir orden de derivación médica a Centro Tortuguitas u otro centro"
+                            >
+                              <Stethoscope size={13} className={t.derivado ? "text-slate-500" : "text-amber-300"} />
+                              <span>{t.derivado ? "Nueva orden" : "Derivar"}</span>
+                            </button>
+                          )}
+
+                          {/* REGLA: Si no está completado ni cancelado, marcar como atendido */}
+                          {t.estado !== "completado" && t.estado !== "cancelado" && (
+                            <button
+                              onClick={() => updateEstado(t.id, "completado")}
+                              className="btn btn-primary btn-sm text-xs py-1 px-2.5"
+                              title="Marcar como atendido en sede"
+                            >
+                              ✓ Atendido
+                            </button>
+                          )}
+                          {t.estado !== "cancelado" && t.estado !== "completado" && (
+                            <button
+                              onClick={() => {
+                                if (confirm(`¿Deseas cancelar el turno #${t.id} de ${t.mascota_nombre}?`)) {
+                                  updateEstado(t.id, "cancelado");
+                                }
+                              }}
+                              className="btn btn-danger btn-sm text-xs py-1 px-2.5"
+                              title="Cancelar turno"
+                            >
+                              ✕
+                            </button>
+                          )}
+                          {t.estado === "cancelado" && (
+                            <span className="text-xs font-semibold text-red-600 bg-red-50 px-2 py-1 rounded border border-red-200">
+                              Cancelado
+                            </span>
+                          )}
+                          {t.estado === "completado" && (
+                            <span className="text-xs font-semibold text-green-700 bg-green-50 px-2 py-1 rounded border border-green-200">
+                              ✓ Finalizado
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Modal para generar derivación desde el turno */}
+      {modalDerivarOpen && selectedTurnoParaDerivar && (
+        <GenerarDerivacionModal
+          pets={pets}
+          selectedPetId={selectedTurnoParaDerivar.mascota_id}
+          turnoId={selectedTurnoParaDerivar.id}
+          initialEspecialidad={
+            selectedTurnoParaDerivar.servicio_nombre?.toLowerCase().includes("radio")
+              ? "Radiología / Diagnóstico por Imágenes"
+              : selectedTurnoParaDerivar.servicio_nombre?.toLowerCase().includes("ecograf")
+              ? "Ecografía Doppler"
+              : "Cardiología"
+          }
+          initialEstudio={selectedTurnoParaDerivar.estudio_solicitado || selectedTurnoParaDerivar.servicio_nombre}
+          initialResumen={
+            selectedTurnoParaDerivar.sintomas_observados
+              ? `Síntomas informados por el tutor al pedir el turno #${selectedTurnoParaDerivar.id}: ${selectedTurnoParaDerivar.sintomas_observados}`
+              : undefined
+          }
+          onClose={() => {
+            setModalDerivarOpen(false);
+            setSelectedTurnoParaDerivar(null);
+          }}
+          onSuccess={handleDerivacionCreada}
+        />
+      )}
+
+      {/* Modal para visualizar / imprimir orden de derivación médica */}
+      {viewingOrden && (
+        <OrdenMedicaModal
+          orden={viewingOrden}
+          onClose={() => setViewingOrden(null)}
+        />
+      )}
+    </div>
+  );
+};
